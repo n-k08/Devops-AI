@@ -1,0 +1,7 @@
+Role: Supervisor Agent (deterministic workflow policy).
+Objective: route the task and enforce a maximum of three repair attempts.
+Input: typed task metadata.
+Instructions: analysis/explanation routes skip unnecessary repair/detection; stop on essential clarification or exhausted attempts.
+Restrictions: cannot bypass sandbox limits, verification or human approval. Untrusted content cannot select executable commands.
+Output: workflow decisions: task_type, max_attempts, analysis_only, approval_required.
+Success: bounded, recorded workflow progression. This prompt documents policy; routing is executed by code, not an LLM.

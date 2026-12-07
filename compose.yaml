@@ -1,0 +1,83 @@
+name: devopsai
+x-llm-environment: &llm-environment
+  APP_ENV: ${APP_ENV:-development}
+  LLM_PROVIDER: ${LLM_PROVIDER:-gemini}
+  LLM_MODEL: ${LLM_MODEL:-}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GROQ_API_KEY: ${GROQ_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  LLM_FALLBACK_PROVIDER: ${LLM_FALLBACK_PROVIDER:-}
+  LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+  LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-45}
+  LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-2}
+  JWT_ACCESS_TTL_MINUTES: ${JWT_ACCESS_TTL_MINUTES:-15}
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Run scripts/bootstrap.py}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/bootstrap.py}
+      POSTGRES_DB: ${POSTGRES_DB:-devopsai}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  backend:
+    build: ./backend
+    environment:
+      <<: *llm-environment
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-devopsai}
+      JWT_SECRET: ${JWT_SECRET:?Run scripts/bootstrap.py}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?Run scripts/bootstrap.py}
+      WORKSPACE_ROOT: /data/workspaces
+      CORS_ORIGINS: '["http://localhost:5173","http://127.0.0.1:5173"]'
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - workspace_data:/data/workspaces
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  worker:
+    profiles: ["agents"]
+    build: ./backend
+    command: ["python", "-m", "app.worker"]
+    group_add: ["${DOCKER_GID:-0}"]
+    environment:
+      <<: *llm-environment
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-devopsai}
+      JWT_SECRET: ${JWT_SECRET:?Run scripts/bootstrap.py}
+      SECRET_ENCRYPTION_KEY: ${SECRET_ENCRYPTION_KEY:?Run scripts/bootstrap.py}
+      WORKSPACE_ROOT: /data/workspaces
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - workspace_data:/data/workspaces
+      # Trusted local worker only. Sandbox containers receive no host mounts/socket.
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      db:
+        condition: service_healthy
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000/api/v1}
+    ports:
+      - "127.0.0.1:5173:5173"
+    depends_on:
+      backend:
+        condition: service_healthy
+volumes:
+  postgres_data:
+  workspace_data:
